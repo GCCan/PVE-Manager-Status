@@ -62,6 +62,12 @@ wget -O /root/it87-dkms_1.0.63-1_all.deb https://raw.githubusercontent.com/MiKin
 - 按设备路径和类型区分 RAID 物理盘. 某块盘缺少温度或通电时间时不会导致整块盘消失, 读取错误会显示在对应条目中.
 - 保留原来的温度颜色阈值和旧文本显示兼容逻辑, CPU、传感器及 NVMe 采集逻辑保持不变.
 
+### SATA 读写统计
+
+- 累计量优先取 ATA Device Statistics 第 1 页的逻辑扇区计数。缺失时识别带 MiB 单位的 Host 属性、512 字节逻辑扇区设备的 Total_LBAs 属性或 SCSI 错误计数日志中的处理量。厂商定义可能不同，无法识别时显示“未报告”。
+- 实时速度和平均延迟来自相邻两次刷新时的 `/sys/block/sd*/stat`。首次加载、采样间隔超过 60 秒或计数回退时需要重新采样。没有完成请求时延迟显示“—”。RAID 控制器下无法对应独立块设备的物理盘不显示实时值。
+- 本地回归测试运行 `node tests/sata-io.js`，需要 Node.js 和 Perl。测试使用模拟数据，无需连接 PVE。
+
 ### 检查设备与控制器类型
 
 在 Proxmox VE 节点上以 root 执行:
@@ -75,7 +81,7 @@ smartctl --scan-open -j
 使用扫描报告的路径和类型单独查询. 下面的 `sat` 和 `/dev/sda` 仅为示例, 应替换为本机结果:
 
 ```bash
-smartctl -a -j -d sat /dev/sda
+smartctl -a -j -d sat -l devstat,1 /dev/sda
 ```
 
 如果 root 能读取而页面不能, 再检查 Web 用户权限:
@@ -83,7 +89,7 @@ smartctl -a -j -d sat /dev/sda
 ```bash
 SMARTCTL_BIN="$(command -v smartctl)"
 sudo -u www-data sudo -n "$SMARTCTL_BIN" --scan-open -j
-sudo -u www-data sudo -n "$SMARTCTL_BIN" -a -j -d sat /dev/sda
+sudo -u www-data sudo -n "$SMARTCTL_BIN" -a -j -d sat -l devstat,1 /dev/sda
 visudo -c -f /etc/sudoers.d/pve-manager-status
 ```
 

@@ -1,0 +1,47 @@
+// Run with node tests/sata-io.js. Extract the actual installer snippets.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const {execFileSync} = require('node:child_process');
+const script = fs.readFileSync(__dirname + '/../pve-manager-status.sh', 'utf8');
+const widget = script.split("itemId: 'sata_status',")[1].split('\nEOF')[0];
+const render = vm.runInNewContext('({' + widget.trimEnd().slice(0,-1) + ')', {
+    gettext: String, Ext: {String: {htmlEncode: String}},
+}).renderer;
+
+const perl = script.match(/# Keep SATA[\s\S]*?encode_json\(.*sata_status\);/)[0]
+    .replace(/my \$sata_read_json[\s\S]*?my \$scan = .*?;/, `
+        my $sata_read_json = sub { return undef };
+        my $scan = {devices => [
+            {name => '/dev/sdaa', type => 'sat'},
+            {name => '/dev/sdaa', type => 'megaraid,0'},
+        ]};`)
+    .replace("glob('/sys/block/sd*')", '()')
+    .replace('"/sys/block/$1/stat"', '\\$fixture');
+const [disk, raid] = JSON.parse(execFileSync('perl', ['-e', `
+    use strict; use warnings; my $res = {};
+    my $fixture = "1 0 4 2 3 0 8 9 0 0 0";
+    ${perl}
+    print $res->{sata_status};
+`]));
+assert.deepEqual(disk.io.counters, [1,4,2,3,8,9]);
+assert.equal(raid.io, undefined);
+const show = (...devices) => render(JSON.stringify(devices));
+disk.io.time = 100;
+assert.match(show(disk, raid), /等待下次采样.*实时读写: 未报告/);
+disk.io.time += 2;
+disk.io.counters = [3,4100,7,4,8200,12];
+assert.match(show(disk), /读取: 1.00 MiB\/s .*2.50 ms .*写入: 2.00 MiB\/s .*3.00 ms/);
+disk.io.time++;
+disk.io.counters.fill(0);
+assert.match(show(disk), /等待下次采样/);
+disk.io.time++;
+assert.match(show(disk), /0.00 MiB\/s .*延迟: —/);
+const ata = {logical_block_size: 4096, ata_device_statistics: {pages: [{number: 1, table: [
+    {offset: 40, value: 1e9}, {offset: 24, value: 2e9, flags: {valid: false}},
+]}]}, ata_smart_attributes: {table: [{name: 'Host_Writes_32MiB', raw: {value: 100}}]}};
+assert.match(show(ata), /累计读取: 4.10 TB .*累计写入: 3.36 GB/);
+assert.match(show({scsi_error_counter_log: {read: {gigabytes_processed: '42.123'}}}), /42.12 GB .*累计写入: 未报告/);
+assert.match(show({logical_block_size: 512, ata_smart_attributes: {table: [
+    {name: 'Total_LBAs_Written', raw: {value: 1e9}}, {id: 242, name: 'Unknown', raw: {value: 123}},
+]}}), /累计读取: 未报告 .*累计写入: 512.00 GB/);

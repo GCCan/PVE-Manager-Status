@@ -329,12 +329,31 @@ cat >> "$tmpf1" << 'EOF'
             next if $scanned_paths{$name};
             push @devices, { name => $name, type => 'auto' };
         }
+        require Time::HiRes;
+        require Sys::Hostname;
         my @sata_status;
         for my $dev (@devices) {
-            my $info = $sata_read_json->('-a', '-j', '-d', $dev->{type}, $dev->{name});
+            my @logs = $dev->{type} =~ /^(?:ata|sat(?:,.*)?|auto)$/ ? ('-l', 'devstat,1') : ();
+            my $info = $sata_read_json->('-a', '-j', '-d', $dev->{type}, @logs, $dev->{name});
             $info //= { error => 'SMART unavailable (permission, timeout or invalid JSON)' };
             next if lc($info->{device}->{protocol} // '') eq 'nvme';
             $info->{device} = { %{$info->{device} // {}}, %$dev };
+            # Controller members can share a logical disk path. Never copy its I/O to them.
+            if ($dev->{type} =~ /^(?:ata|sat(?:,.*)?|auto|scsi|usb\w*)$/
+                && $dev->{name} =~ m{^/dev/(sd[a-z]+)$}) {
+                my $path = "/sys/block/$1/stat";
+                if (open(my $stat, '<', $path)) {
+                    my @v = split ' ', scalar(<$stat>) // '';
+                    close($stat);
+                    if (@v >= 8) {
+                        $info->{io} = {
+                            host => Sys::Hostname::hostname(),
+                            time => Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()),
+                            counters => [map { 0 + $_ } @v[0,2,3,4,6,7]],
+                        };
+                    }
+                }
+            }
             push @sata_status, $info;
         }
         $res->{sata_status} = JSON::PP::encode_json(\@sata_status);
@@ -959,7 +978,55 @@ cat >> "$tmpf2" << 'EOF'
             printBar: false,
             title: gettext('SATA硬盘'),
             textField: 'sata_status',
-            renderer: function(value) {
+            renderer: (function() {
+                const samples = new Map();
+                function total(disk, read) {
+                    const page = disk.ata_device_statistics?.pages?.find(p => p.number === 1);
+                    const entry = page?.table?.find(e => e.offset === (read ? 40 : 24));
+                    const valid = n => Number.isSafeInteger(n) && n >= 0;
+                    if (valid(entry?.value) && entry.flags?.valid !== false && !entry.flags?.normalized &&
+                        valid(disk.logical_block_size) && disk.logical_block_size > 0) {
+                        return entry.value * disk.logical_block_size;
+                    }
+                    const direction = read ? 'Reads' : 'Writes';
+                    for (const attr of disk.ata_smart_attributes?.table || []) {
+                        const match = /^Host_(Reads|Writes)_(32|16|1)MiB$/i.exec(attr.name);
+                        if (match && match[1].toLowerCase() === direction.toLowerCase() && valid(attr.raw?.value)) {
+                            return attr.raw.value * Number(match[2]) * 1048576;
+                        }
+                        const lba = read ? 'Total_LBAs_Read' : 'Total_LBAs_Written';
+                        if (attr.name === lba && disk.logical_block_size === 512 && valid(attr.raw?.value)) {
+                            return attr.raw.value * 512;
+                        }
+                    }
+                    const gb = disk.scsi_error_counter_log?.[read ? 'read' : 'write']?.gigabytes_processed;
+                    if (gb != null && /^\d+(\.\d+)?$/.test(gb)) return Number(gb) * 1e9;
+                }
+                function amount(bytes) {
+                    if (!Number.isFinite(bytes)) return '未报告';
+                    return bytes >= 1e12 ? (bytes / 1e12).toFixed(2) + ' TB' : (bytes / 1e9).toFixed(2) + ' GB';
+                }
+                function live(disk) {
+                    const io = disk.io;
+                    if (!io) return '实时读写: 未报告';
+                    const key = JSON.stringify([io.host, disk.device.name, disk.serial_number || disk.model_name]);
+                    const prev = samples.get(key);
+                    if (prev && prev.time === io.time) return prev.text;
+                    const dt = io.time - prev?.time;
+                    const delta = io.counters.map((n, i) => n - prev?.counters[i]);
+                    let text = '实时读写: 等待下次采样';
+                    if (dt > 0 && dt <= 60 && delta.every(n => n >= 0)) {
+                        const rate = i => {
+                            const speed = delta[i+1] * 512 / dt / 1048576;
+                            const latency = delta[i] ? (delta[i+2] / delta[i]).toFixed(2) + ' ms' : '—';
+                            return speed.toFixed(2) + ' MiB/s | 延迟: ' + latency;
+                        };
+                        text = '读取: ' + rate(0) + ' | 写入: ' + rate(3);
+                    }
+                    samples.set(key, {...io, text});
+                    return text;
+                }
+                return function(value) {
                 function colorizeHddTemp(temp) {
                     const tempNum = parseFloat(temp);
                     if (tempNum < 40) return `<span style="color:green; font-weight:bold;">${temp}°C</span>`;
@@ -995,7 +1062,9 @@ cat >> "$tmpf2" << 'EOF'
                     if (disk.error) fields.push(escape(disk.error));
                     const messages = (disk.smartctl?.messages || []).filter(message => message.severity === 'error');
                     for (const message of messages) fields.push(escape(message.string));
-                    return `<strong>${escape(name)}</strong>${label ? ' (' + escape(label) + ')' : ''}<br>${fields.join(' | ')}`;
+                    return `<strong>${escape(name)}</strong>${label ? ' (' + escape(label) + ')' : ''}<br>${fields.join(' | ')}` +
+                        `<br>累计读取: ${amount(total(disk, true))} | 累计写入: ${amount(total(disk, false))}` +
+                        '<br>' + live(disk);
                 });
                 return outputs.length ? outputs.join('<br><br>') : '提示: 未发现可扫描的 SATA/SAS 硬盘';
                         } catch (e) {
@@ -1046,7 +1115,8 @@ cat >> "$tmpf2" << 'EOF'
                     } else {
                         return '提示: 未安装 SATA硬盘 或已直通 SATA控制器!';
                 }
-            }
+                };
+            })(),
         },
 EOF
 
@@ -1305,8 +1375,8 @@ calculate_height_increase() {
     module_count=$((module_count + 1))
     local sata_count=$(lsblk -d -o NAME | grep -c 'sd[a-z]')
     if [ "$sata_count" -gt 0 ]; then
-        # 第1个SATA硬盘占2行, 后续每个占3行(含1行间距)
-        local sata_lines=$((2 + (sata_count - 1) * 3))
+        # 第1个SATA硬盘占4行, 后续每个占5行(含1行间距)
+        local sata_lines=$((4 + (sata_count - 1) * 5))
         total_lines=$((total_lines + sata_lines))
     else
         # 不存在SATA硬盘时, 占用1行显示提示信息
