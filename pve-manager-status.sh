@@ -2,10 +2,10 @@
 # pve-manager-status.sh
 # Last Modified: 2026-04-26
 
-echo -e "\n🛠️ \033[1;33;41mPVE-Manager-Status v0.6.3 by MiKing233\033[0m"
+echo -e "\n🛠️ \033[1;33;41mPVE-Manager-Status v0.7.0 By GCCan\033[0m"
 
 echo -e "为你的 ProxmoxVE 节点概要页面添加扩展的硬件监控信息"
-echo -e "OpenSource on GitHub (https://github.com/MiKing233/PVE-Manager-Status)\n"
+echo -e "OpenSource on GitHub (https://github.com/GCCan/PVE-Manager-Status)\n"
 
 # 先决条件执行判断
 # 执行用户判断, 必须为 root 用户执行
@@ -216,7 +216,7 @@ IOSTAT_PATH=$(command -v iostat)
 echo -e "正在配置 sudoers 规则内容并进行语法检查..."
 read -r -d '' SUDOERS_CONTENT << EOM
 # Allow www-data user (PVE Web GUI) to run specific hardware monitoring commands
-# This file is managed by pve-manager-status.sh (https://github.com/MiKing233/PVE-Manager-Status)
+# This file is managed by pve-manager-status.sh (https://github.com/GCCan/PVE-Manager-Status)
 
 Cmnd_Alias PVE_MANAGER_STATUS = ${SENSORS_PATH}, ${TURBOSTAT_PATH}, ${SMARTCTL_PATH}, ${IOSTAT_PATH}
 Defaults!PVE_MANAGER_STATUS !log_allowed
@@ -980,6 +980,10 @@ cat >> "$tmpf2" << 'EOF'
             textField: 'sata_status',
             renderer: (function() {
                 const samples = new Map();
+                // Exact model and attribute names only. Values are bytes per raw count.
+                const smartUnits = new Map([
+                    ['LITEON L8H-128V2G', {Total_LBAs_Read: 2 ** 30, Total_LBAs_Written: 2 ** 30}],
+                ]);
                 function total(disk, read) {
                     const page = disk.ata_device_statistics?.pages?.find(p => p.number === 1);
                     const entry = page?.table?.find(e => e.offset === (read ? 40 : 24));
@@ -988,16 +992,17 @@ cat >> "$tmpf2" << 'EOF'
                         valid(disk.logical_block_size) && disk.logical_block_size > 0) {
                         return entry.value * disk.logical_block_size;
                     }
-                    const direction = read ? 'Reads' : 'Writes';
+                    const units = smartUnits.get(disk.model_name);
+                    const direction = read ? /^(Host_Reads|(?:Total_)?LBAs_Read)$/i
+                                           : /^(Host_Writes|(?:Total_)?LBAs_Written)$/i;
                     for (const attr of disk.ata_smart_attributes?.table || []) {
-                        const match = /^Host_(Reads|Writes)_(32|16|1)MiB$/i.exec(attr.name);
-                        if (match && match[1].toLowerCase() === direction.toLowerCase() && valid(attr.raw?.value)) {
-                            return attr.raw.value * Number(match[2]) * 1048576;
-                        }
-                        const lba = read ? 'Total_LBAs_Read' : 'Total_LBAs_Written';
-                        if (attr.name === lba && disk.logical_block_size === 512 && valid(attr.raw?.value)) {
-                            return attr.raw.value * 512;
-                        }
+                        const match = /^(.*?)(?:_(32MiB|16MiB|1MiB|1GiB|GiB))?$/i.exec(attr.name);
+                        if (!match || !direction.test(match[1]) || !valid(attr.raw?.value)) continue;
+                        // The logical sector size does not define a vendor SMART unit.
+                        const scale = { '32mib': 32 * 2 ** 20, '16mib': 16 * 2 ** 20,
+                            '1mib': 2 ** 20, '1gib': 2 ** 30, 'gib': 2 ** 30 };
+                        const bytes = units?.[attr.name] ?? scale[match[2]?.toLowerCase()];
+                        if (valid(bytes) && bytes > 0) return attr.raw.value * bytes;
                     }
                     const gb = disk.scsi_error_counter_log?.[read ? 'read' : 'write']?.gigabytes_processed;
                     if (gb != null && /^\d+(\.\d+)?$/.test(gb)) return Number(gb) * 1e9;
@@ -1005,6 +1010,16 @@ cat >> "$tmpf2" << 'EOF'
                 function amount(bytes) {
                     if (!Number.isFinite(bytes)) return '未报告';
                     return bytes >= 1e12 ? (bytes / 1e12).toFixed(2) + ' TB' : (bytes / 1e9).toFixed(2) + ' GB';
+                }
+                function nandEstimate(disk) {
+                    // Attribute 249 is unverified on this model. Compare raw GiB counts only.
+                    if (disk.model_name !== 'LITEON L8H-128V2G') return '';
+                    const count = id => disk.ata_smart_attributes?.table?.find(a => a.id === id)?.raw?.value;
+                    const nand = count(249);
+                    if (!Number.isSafeInteger(nand) || nand < 0) return '';
+                    const host = count(241);
+                    const waf = Number.isSafeInteger(host) && host > 0 ? (nand / host).toFixed(3) : '—';
+                    return ` | NAND 写入(推测): ${amount(nand * 2 ** 30)} | 写放大系数 WAF(推测): ${waf}`;
                 }
                 function live(disk) {
                     const io = disk.io;
@@ -1064,7 +1079,7 @@ cat >> "$tmpf2" << 'EOF'
                     for (const message of messages) fields.push(escape(message.string));
                     return `<strong>${escape(name)}</strong>${label ? ' (' + escape(label) + ')' : ''}<br>${fields.join(' | ')}` +
                         `<br>累计读取: ${amount(total(disk, true))} | 累计写入: ${amount(total(disk, false))}` +
-                        '<br>' + live(disk);
+                        nandEstimate(disk) + '<br>' + live(disk);
                 });
                 return outputs.length ? outputs.join('<br><br>') : '提示: 未发现可扫描的 SATA/SAS 硬盘';
                         } catch (e) {

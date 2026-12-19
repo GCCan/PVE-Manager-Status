@@ -1,4 +1,7 @@
 # PVE-Manager-Status
+
+**v0.7.0 By GCCan**
+
 为你的 ProxmoxVE 节点概要页面添加扩展的硬件监控信息
 
 无论是小型 HomeLab 还是多节点的大型集群, 借助 PVE-Manager-Status 让你对当前服务器硬件状态了如指掌!
@@ -64,7 +67,9 @@ wget -O /root/it87-dkms_1.0.63-1_all.deb https://raw.githubusercontent.com/MiKin
 
 ### SATA 读写统计
 
-- 累计量优先取 ATA Device Statistics 第 1 页的逻辑扇区计数。缺失时识别带 MiB 单位的 Host 属性、512 字节逻辑扇区设备的 Total_LBAs 属性或 SCSI 错误计数日志中的处理量。厂商定义可能不同，无法识别时显示“未报告”。
+- 累计量优先取 ATA Device Statistics 第 1 页的逻辑扇区计数。缺失时识别带明确 MiB 或 GiB 单位的 Host 或 LBAs 属性或 SCSI 错误计数日志中的处理量。厂商定义可能不同，无法识别时显示“未报告”。
+- 对于没有单位的 `Total_LBAs_Read` 等属性，不根据逻辑扇区大小猜测单位。确认厂商计量方式后，可在脚本的 `smartUnits` 中按示例填入精确的 `model_name` 和属性名，读写分别配置。每计数 1 GiB 填 `2 ** 30`，32 MiB 填 `32 * 2 ** 20`。
+- 仅对 `LITEON L8H-128V2G`，暂按每计数 1 GiB 估算属性 249 的 NAND 写入量，并用 249 与 241 的原始值之比估算写放大系数（WAF）。属性 249 的含义和单位尚未得到厂商确认。缺少 249 时隐藏两项，241 缺失或为零时 WAF 显示“—”。
 - 实时速度和平均延迟来自相邻两次刷新时的 `/sys/block/sd*/stat`。首次加载、采样间隔超过 60 秒或计数回退时需要重新采样。没有完成请求时延迟显示“—”。RAID 控制器下无法对应独立块设备的物理盘不显示实时值。
 - 本地回归测试运行 `node tests/sata-io.js`，需要 Node.js 和 Perl。测试使用模拟数据，无需连接 PVE。
 
