@@ -1029,9 +1029,14 @@ cat >> "$tmpf2" << 'EOF'
                     const gb = disk.scsi_error_counter_log?.[read ? 'read' : 'write']?.gigabytes_processed;
                     if (gb != null && /^\d+(\.\d+)?$/.test(gb)) return Number(gb) * 1e9;
                 }
-                function amount(bytes) {
+                const readColor = '#2684d9';
+                const writeColor = '#a060d0';
+                const estimateColor = '#158c88';
+                const highlight = (text, color) => `<strong style="color:${color}">${text}</strong>`;
+                function amount(bytes, color) {
                     if (!Number.isFinite(bytes)) return '未报告';
-                    return bytes >= 1e12 ? (bytes / 1e12).toFixed(2) + ' TB' : (bytes / 1e9).toFixed(2) + ' GB';
+                    const text = bytes >= 1e12 ? (bytes / 1e12).toFixed(2) + ' TB' : (bytes / 1e9).toFixed(2) + ' GB';
+                    return highlight(text, color);
                 }
                 function nandEstimate(disk) {
                     // Attribute 249 is unverified on this model. Compare raw GiB counts only.
@@ -1040,8 +1045,8 @@ cat >> "$tmpf2" << 'EOF'
                     const nand = count(249);
                     if (!Number.isSafeInteger(nand) || nand < 0) return '';
                     const host = count(241);
-                    const waf = Number.isSafeInteger(host) && host > 0 ? (nand / host).toFixed(3) : '—';
-                    return ` | NAND 写入(推测): ${amount(nand * 2 ** 30)} | 写放大系数 WAF(推测): ${waf}`;
+                    const waf = Number.isSafeInteger(host) && host > 0 ? highlight((nand / host).toFixed(3), estimateColor) : '—';
+                    return ` | NAND 写入(推测): ${amount(nand * 2 ** 30, estimateColor)} | 写放大系数 WAF(推测): ${waf}`;
                 }
                 function live(disk) {
                     const io = disk.io;
@@ -1055,8 +1060,11 @@ cat >> "$tmpf2" << 'EOF'
                     if (dt > 0 && dt <= 60 && delta.every(n => n >= 0)) {
                         const rate = i => {
                             const speed = delta[i+1] * 512 / dt / 1048576;
-                            const latency = delta[i] ? (delta[i+2] / delta[i]).toFixed(2) + ' ms' : '—';
-                            return speed.toFixed(2) + ' MiB/s | 延迟: ' + latency;
+                            const throughput = highlight(speed.toFixed(2) + ' MiB/s', i === 0 ? readColor : writeColor);
+                            if (!delta[i]) return throughput + ' | 延迟: —';
+                            const ms = delta[i+2] / delta[i];
+                            const color = ms < 1 ? 'green' : ms > 10 ? 'red' : 'orange';
+                            return throughput + ' | 延迟: ' + highlight(ms.toFixed(2) + ' ms', color);
                         };
                         text = '读取: ' + rate(0) + ' | 写入: ' + rate(3);
                     }
@@ -1094,13 +1102,13 @@ cat >> "$tmpf2" << 'EOF'
                         fields.push(`次数: ${escape(disk.power_cycle_count)}`);
                     }
                     if (disk.smart_status?.passed !== undefined) {
-                        fields.push('SMART: ' + (disk.smart_status.passed ? '正常' : '警告!'));
+                        fields.push('SMART: ' + (disk.smart_status.passed ? highlight('正常', 'green') : highlight('警告!', 'red')));
                     }
                     if (disk.error) fields.push(escape(disk.error));
                     const messages = (disk.smartctl?.messages || []).filter(message => message.severity === 'error');
                     for (const message of messages) fields.push(escape(message.string));
                     return `<strong>${escape(name)}</strong>${label ? ' (' + escape(label) + ')' : ''}<br>${fields.join(' | ')}` +
-                        `<br>累计读取: ${amount(total(disk, true))} | 累计写入: ${amount(total(disk, false))}` +
+                        `<br>累计读取: ${amount(total(disk, true), readColor)} | 累计写入: ${amount(total(disk, false), writeColor)}` +
                         nandEstimate(disk) + '<br>' + live(disk);
                 });
                 return outputs.length ? outputs.join('<br><br>') : '提示: 未发现可扫描的 SATA/SAS 硬盘';

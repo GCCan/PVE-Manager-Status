@@ -26,7 +26,8 @@ const [disk, raid] = JSON.parse(execFileSync('perl', ['-e', `
 `]));
 assert.deepEqual(disk.io.counters, [1,4,2,3,8,9]);
 assert.equal(raid.io, undefined);
-const show = (...devices) => render(JSON.stringify(devices));
+const html = (...devices) => render(JSON.stringify(devices));
+const show = (...devices) => html(...devices).replace(/<[^>]+>/g, ' ').replace(/ +/g, ' ');
 disk.io.time = 100;
 assert.match(show(disk, raid), /等待下次采样.*实时读写: 未报告/);
 disk.io.time += 2;
@@ -79,3 +80,9 @@ assert.match(show(liteon), /WAF\(推测\): —/);
 attrs.shift();
 assert.match(show(conflict), /累计读取: 25\.20 TB .*累计写入: 1\.11 TB/);
 assert.match(show(liteon), /WAF\(推测\): —/);
+
+disk.io.time++;
+disk.io.counters = [2,2048,1,1,4096,11];
+assert.match(html(disk), /color:#2684d9">1.00 MiB.*color:green">0.50 ms.*color:#a060d0">2.00 MiB.*color:red">11.00 ms/);
+assert.match(html({smart_status: {passed: false}}), /color:red">警告!/);
+assert.match(html(conflict), /color:#2684d9">25.20 TB.*color:#a060d0">1.11 TB.*color:#158c88">30.34 TB/);
