@@ -44,7 +44,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/GCCan/PVE-Manager-Status
 对于使用 IT87 系列传感器的设备, 使用以下命令安装传感器驱动包 it87-dkms_1.0.63-1_all.deb
 
 ```
-wget -O /root/it87-dkms_1.0.63-1_all.deb https://raw.githubusercontent.com/MiKing233/PVE-Manager-Status/master/it87-dkms_1.0.63-1_all.deb && apt install /root/it87-dkms_1.0.63-1_all.deb && rm -f /root/it87-dkms_1.0.63-1_all.deb
+wget -O /root/it87-dkms_1.0.63-1_all.deb https://raw.githubusercontent.com/MiKing233/PVE-Manager-Status/main/it87-dkms_1.0.63-1_all.deb && apt install /root/it87-dkms_1.0.63-1_all.deb && rm -f /root/it87-dkms_1.0.63-1_all.deb
 ```
 
 安装完成后, 重启系统并再次检查风扇转速信息.
@@ -163,6 +163,6 @@ apt install --reinstall pve-manager pve-i18n
 - https://donate.mknetwork.net
 
 ### 如果你喜欢这个项目, 请不要吝啬您的 Star 🌟
-[![Stargazers over time](https://starchart.cc/MiKing233/PVE-Manager-Status.svg?variant=adaptive)](https://starchart.cc/MiKing233/PVE-Manager-Status)
+[![Star History Chart](https://api.star-history.com/chart?repos=miking233/pve-manager-status&type=date&legend=bottom-right)](https://www.star-history.com/?repos=miking233%2Fpve-manager-status&type=date&releases=&legend=bottom-right)
 
 Enjoy a better Proxmox VE experience!
