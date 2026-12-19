@@ -47,7 +47,7 @@ assert.match(show({logical_block_size: 512, ata_smart_attributes: {table: [
 ]}}), /累计读取: 未报告 .*累计写入: 未报告/);
 
 const legacy = {logical_block_size: 512, ata_smart_attributes: {table: [
-    {name: 'Total_LBAs_Read', raw: {value: 100}}, {name: 'Host_Writes_32MiB', raw: {value: 100}},
+    {id: 242, name: 'Total_LBAs_Read', raw: {value: 100}}, {name: 'Host_Writes_32MiB', raw: {value: 100}},
 ]}};
 assert.match(show(legacy), /累计读取: 未报告 .*累计写入: 3.36 GB/);
 assert.match(show({...legacy, model_name: 'LITEON L8H-128V2G'}), /累计读取: 107.37 GB .*累计写入: 3.36 GB/);
@@ -62,12 +62,20 @@ const liteon = {model_name: 'LITEON L8H-128V2G', firmware_version: 'F876201',
 assert.match(show(liteon), /累计读取: 25\.20 TB .*累计写入: 24\.79 TB/);
 assert.match(show({...liteon, model_name: 'Other SSD'}), /累计读取: 未报告 .*累计写入: 未报告/);
 
+// Conflicting device statistics (~1.01 TiB written) must not mask model-specific counts.
+const conflict = {...liteon, ata_device_statistics: {pages: [{number: 1, table: [
+    {offset: 24, value: 2168958484}, {offset: 40, value: 0},
+]}]}};
+assert.match(show(conflict), /累计读取: 25\.20 TB .*累计写入: 24\.79 TB/);
+assert.match(show({...conflict, model_name: 'Other SSD'}), /累计写入: 1\.11 TB/);
 assert.doesNotMatch(show(liteon), /NAND|WAF/);
 const attrs = liteon.ata_smart_attributes.table;
 attrs.push({id: 249, name: 'Unknown_Attribute', raw: {value: 28254}});
 assert.match(show(liteon), /NAND 写入\(推测\): 30\.34 TB .*WAF\(推测\): 1\.224/);
 assert.doesNotMatch(show({...liteon, model_name: 'Other SSD'}), /NAND|WAF/);
 attrs[0].raw.value = 0;
+assert.match(show(conflict), /累计写入: 0\.00 GB/);
 assert.match(show(liteon), /WAF\(推测\): —/);
 attrs.shift();
+assert.match(show(conflict), /累计读取: 25\.20 TB .*累计写入: 1\.11 TB/);
 assert.match(show(liteon), /WAF\(推测\): —/);

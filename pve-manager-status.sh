@@ -2,7 +2,7 @@
 # pve-manager-status.sh
 # Last Modified: 2026-04-26
 
-echo -e "\n🛠️ \033[1;33;41mPVE-Manager-Status v0.7.0 By GCCan\033[0m"
+echo -e "\n🛠️ \033[1;33;41mPVE-Manager-Status v0.7.1 By GCCan\033[0m"
 
 echo -e "为你的 ProxmoxVE 节点概要页面添加扩展的硬件监控信息"
 echo -e "OpenSource on GitHub (https://github.com/GCCan/PVE-Manager-Status)\n"
@@ -980,19 +980,24 @@ cat >> "$tmpf2" << 'EOF'
             textField: 'sata_status',
             renderer: (function() {
                 const samples = new Map();
-                // Exact model and attribute names only. Values are bytes per raw count.
+                // Exact model and SMART IDs only. Values are bytes per raw count.
                 const smartUnits = new Map([
-                    ['LITEON L8H-128V2G', {Total_LBAs_Read: 2 ** 30, Total_LBAs_Written: 2 ** 30}],
+                    ['LITEON L8H-128V2G', {242: 2 ** 30, 241: 2 ** 30}],
                 ]);
                 function total(disk, read) {
+                    const valid = n => Number.isSafeInteger(n) && n >= 0;
+                    const id = read ? 242 : 241;
+                    const unit = smartUnits.get(disk.model_name)?.[id];
+                    if (unit) {
+                        const raw = disk.ata_smart_attributes?.table?.find(a => a.id === id)?.raw?.value;
+                        if (valid(raw)) return raw * unit;
+                    }
                     const page = disk.ata_device_statistics?.pages?.find(p => p.number === 1);
                     const entry = page?.table?.find(e => e.offset === (read ? 40 : 24));
-                    const valid = n => Number.isSafeInteger(n) && n >= 0;
                     if (valid(entry?.value) && entry.flags?.valid !== false && !entry.flags?.normalized &&
                         valid(disk.logical_block_size) && disk.logical_block_size > 0) {
                         return entry.value * disk.logical_block_size;
                     }
-                    const units = smartUnits.get(disk.model_name);
                     const direction = read ? /^(Host_Reads|(?:Total_)?LBAs_Read)$/i
                                            : /^(Host_Writes|(?:Total_)?LBAs_Written)$/i;
                     for (const attr of disk.ata_smart_attributes?.table || []) {
@@ -1001,7 +1006,7 @@ cat >> "$tmpf2" << 'EOF'
                         // The logical sector size does not define a vendor SMART unit.
                         const scale = { '32mib': 32 * 2 ** 20, '16mib': 16 * 2 ** 20,
                             '1mib': 2 ** 20, '1gib': 2 ** 30, 'gib': 2 ** 30 };
-                        const bytes = units?.[attr.name] ?? scale[match[2]?.toLowerCase()];
+                        const bytes = scale[match[2]?.toLowerCase()];
                         if (valid(bytes) && bytes > 0) return attr.raw.value * bytes;
                     }
                     const gb = disk.scsi_error_counter_log?.[read ? 'read' : 'write']?.gigabytes_processed;
